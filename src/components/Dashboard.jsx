@@ -185,9 +185,6 @@ export default function Dashboard({
             <button type="button" onClick={onExport} className={secondaryBtn + ' sm:flex-none'} data-testid="export-xlsx">
               <FileDown size={19} /> 국세청 간편장부 엑셀 내보내기
             </button>
-            <button type="button" onClick={onOpenReport} className={secondaryBtn + ' sm:flex-none'} data-testid="dash-open-report-2">
-              <FileText size={19} /> 소명 리포트
-            </button>
           </section>
         </>
       )}
