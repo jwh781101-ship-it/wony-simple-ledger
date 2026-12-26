@@ -177,14 +177,14 @@ export default function EvidenceReport({ open, onClose, transactions, year }) {
         subtitle="세무서 해명자료 요청 때 이 화면을 인쇄(PDF 저장)하거나 CSV로 바로 제출할 수 있습니다."
         maxWidth="max-w-5xl"
         footer={
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={handlePrint} className={secondaryBtn + ' min-h-11 whitespace-nowrap px-3 text-[15px]'} data-testid="report-print">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={handlePrint} className={secondaryBtn + ' min-h-11 flex-1 whitespace-nowrap px-3 text-[15px] sm:flex-none'} data-testid="report-print">
               <Printer size={18} /> 인쇄 · PDF 저장
             </button>
-            <button type="button" onClick={handleCsv} className={secondaryBtn + ' min-h-11 whitespace-nowrap px-3 text-[15px]'} data-testid="report-csv">
+            <button type="button" onClick={handleCsv} className={secondaryBtn + ' min-h-11 flex-1 whitespace-nowrap px-3 text-[15px] sm:flex-none'} data-testid="report-csv">
               <Download size={18} /> CSV 내려받기
             </button>
-            <button type="button" onClick={onClose} className={primaryBtn + ' ml-auto min-h-11 whitespace-nowrap px-3 text-[15px]'}>
+            <button type="button" onClick={onClose} className={primaryBtn + ' ml-auto min-h-11 whitespace-nowrap px-4 text-[15px]'}>
               <X size={18} /> 닫기
             </button>
           </div>
