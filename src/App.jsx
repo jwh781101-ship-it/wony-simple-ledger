@@ -12,6 +12,7 @@ import LedgerTab from './components/LedgerTab.jsx';
 import ImportTab from './components/ImportTab.jsx';
 import TaxGuideTab from './components/TaxGuideTab.jsx';
 import TransactionForm from './components/TransactionForm.jsx';
+import EvidenceReport from './components/EvidenceReport.jsx';
 import { ConfirmModal, Toast } from './components/ui.jsx';
 
 const STORAGE_KEY = 'wony-simple-ledger-v1';
@@ -52,6 +53,7 @@ export default function App() {
   const [tab, setTab] = useState('dashboard');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [reportOpen, setReportOpen] = useState(false);
   const [confirm, setConfirm] = useState(null);
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
@@ -340,11 +342,19 @@ export default function App() {
             onBackup={handleBackup}
             onRestoreFile={handleRestoreFile}
             onExport={handleExport}
+            onOpenReport={() => setReportOpen(true)}
           />
         ) : null}
 
         {tab === 'ledger' ? (
-          <LedgerTab transactions={transactions} year={year} onAdd={openAdd} onEdit={openEdit} onDelete={handleDelete} />
+          <LedgerTab
+            transactions={transactions}
+            year={year}
+            onAdd={openAdd}
+            onEdit={openEdit}
+            onDelete={handleDelete}
+            onOpenReport={() => setReportOpen(true)}
+          />
         ) : null}
 
         {tab === 'import' ? (
@@ -385,6 +395,8 @@ export default function App() {
       </nav>
 
       <TransactionForm open={formOpen} initial={editing} extraAccounts={extraAccounts} onClose={closeForm} onSave={handleSave} />
+
+      <EvidenceReport open={reportOpen} onClose={() => setReportOpen(false)} transactions={transactions} year={year} />
 
       <ConfirmModal
         open={!!confirm}

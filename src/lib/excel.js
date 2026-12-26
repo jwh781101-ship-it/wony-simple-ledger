@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { buildLedgerSheet, buildSummarySheet } from './ledger.js';
+import { buildLedgerSheet, buildSummarySheet, buildEvidenceSheet } from './ledger.js';
 
 function applyMoneyFormat(ws, colIndexes, startRow = 0) {
   if (!ws || !ws['!ref']) return;
@@ -31,6 +31,15 @@ export function buildLedgerWorkbook(transactions, year) {
   ws2['!rows'] = [{ hpt: 26 }];
   applyMoneyFormat(ws2, [3, 4, 5], 4);
   XLSX.utils.book_append_sheet(wb, ws2, '계정과목별 합계표');
+
+  // 해명자료 제출용 취재증빙·안분 명세 (업무비율(%), 원결제액, 인정경비액, 증빙URL, 취재메모 포함)
+  const evidence = buildEvidenceSheet(transactions, year);
+  const ws3 = XLSX.utils.aoa_to_sheet(evidence.aoa);
+  ws3['!merges'] = evidence.merges;
+  ws3['!cols'] = evidence.cols;
+  ws3['!rows'] = [{ hpt: 26 }];
+  applyMoneyFormat(ws3, [7, 8, 9, 10], 4);
+  XLSX.utils.book_append_sheet(wb, ws3, '취재증빙·안분명세');
 
   return wb;
 }

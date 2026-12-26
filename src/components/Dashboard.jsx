@@ -1,9 +1,9 @@
 import { useRef } from 'react';
 import {
   Plus, Upload, FileDown, Wallet, Receipt, TrendingUp, TrendingDown, ReceiptText,
-  Database, Download, RotateCcw, FileUp, ArrowRight, AlertTriangle, BookOpen, FileSpreadsheet, Pencil,
+  Database, Download, RotateCcw, FileUp, ArrowRight, AlertTriangle, BookOpen, FileSpreadsheet, FileText,
 } from 'lucide-react';
-import { formatWon, getBadges } from '../lib/ledger.js';
+import { formatWon, getBadges, recognizedAmounts } from '../lib/ledger.js';
 import { MonthlyChart, AccountBreakdown } from './Charts.jsx';
 import { TypeBadge, primaryBtn, secondaryBtn } from './ui.jsx';
 
@@ -45,7 +45,7 @@ function SummaryCard({ icon: Icon, label, value, sub, accent, dark, tone }) {
 }
 
 export default function Dashboard({
-  transactions, year, summary, onAdd, onGoTab, onLoadSample, onReset, onBackup, onRestoreFile, onExport,
+  transactions, year, summary, onAdd, onGoTab, onLoadSample, onReset, onBackup, onRestoreFile, onExport, onOpenReport,
 }) {
   const fileRef = useRef(null);
   const hasAny = transactions.length > 0;
@@ -107,7 +107,11 @@ export default function Dashboard({
               icon={Receipt}
               label="총 필요경비"
               value={formatWon(summary.expense)}
-              sub={`공급가액 기준 · 부가세 ${formatWon(summary.expenseVat)} (${summary.counts.expense}건)`}
+              sub={
+                summary.apportionedCount > 0
+                  ? `안분 반영 · 원 결제 공급가 ${formatWon(summary.expenseOriginal)} 중 인정 (${summary.counts.expense}건)`
+                  : `공급가액 기준 · 부가세 ${formatWon(summary.expenseVat)} (${summary.counts.expense}건)`
+              }
               accent="orange"
             />
             <SummaryCard
@@ -145,6 +149,31 @@ export default function Dashboard({
             </section>
           ) : null}
 
+          {summary.apportionedCount > 0 || summary.evidencedCount > 0 ? (
+            <section className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 sm:flex sm:items-center sm:justify-between sm:gap-3">
+              <div className="flex items-start gap-2.5">
+                <FileText size={20} className="mt-0.5 shrink-0 text-emerald-700" />
+                <div className="text-[14.5px] leading-relaxed text-slate-700">
+                  <div className="text-[16px] font-extrabold text-slate-900">취재·소명 증빙 현황</div>
+                  <div>
+                    안분 적용 <strong className="text-slate-900">{summary.apportionedCount}건</strong> · 증빙 URL{' '}
+                    <strong className="text-slate-900">{summary.evidenceUrlCount}건</strong> · 취재 메모{' '}
+                    <strong className="text-slate-900">{summary.evidenceMemoCount}건</strong>
+                  </div>
+                  {summary.apportionedCount > 0 ? (
+                    <div className="tabular">
+                      원 결제 {formatWon(summary.expenseOriginalTotal)} → 인정 경비 {formatWon(summary.expenseTotal)} (안분 제외{' '}
+                      {formatWon(summary.expenseOriginalTotal - summary.expenseTotal)})
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+              <button type="button" onClick={onOpenReport} className={secondaryBtn + ' mt-3 w-full sm:mt-0 sm:w-auto'} data-testid="dash-open-report">
+                <FileText size={18} /> 소명 리포트 (인쇄·CSV)
+              </button>
+            </section>
+          ) : null}
+
           {/* 빠른 실행 */}
           <section className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
             <button type="button" onClick={onAdd} className={primaryBtn + ' sm:flex-none'} data-testid="dash-add-tx">
@@ -155,6 +184,9 @@ export default function Dashboard({
             </button>
             <button type="button" onClick={onExport} className={secondaryBtn + ' sm:flex-none'} data-testid="export-xlsx">
               <FileDown size={19} /> 국세청 간편장부 엑셀 내보내기
+            </button>
+            <button type="button" onClick={onOpenReport} className={secondaryBtn + ' sm:flex-none'} data-testid="dash-open-report-2">
+              <FileText size={19} /> 소명 리포트
             </button>
           </section>
         </>
@@ -192,25 +224,40 @@ export default function Dashboard({
             </button>
           </div>
           <ul className="mt-2 divide-y divide-slate-100">
-            {recent.map((t) => (
-              <li key={t.id} className="flex items-center justify-between gap-3 py-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <TypeBadge type={t.type} />
-                    <span className="text-[14px] font-semibold text-slate-500 tabular">{t.date}</span>
+            {recent.map((t) => {
+              const rec = recognizedAmounts(t);
+              return (
+                <li key={t.id} className="flex items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <TypeBadge type={t.type} />
+                      <span className="text-[14px] font-semibold text-slate-500 tabular">{t.date}</span>
+                      {rec.apportioned ? (
+                        <span className="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[12.5px] font-bold text-violet-800">
+                          안분 {rec.ratio}%
+                        </span>
+                      ) : null}
+                      {t.evidenceUrl ? (
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[12.5px] font-bold text-emerald-800">🔗 증빙</span>
+                      ) : null}
+                      {t.evidenceMemo ? (
+                        <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[12.5px] font-bold text-sky-800">📝 취재메모</span>
+                      ) : null}
+                    </div>
+                    <div className="mt-0.5 truncate text-[16.5px] font-bold text-slate-900">{t.vendor || '(거래처 없음)'}</div>
+                    <div className="truncate text-[14px] text-slate-500">
+                      {t.account}
+                      {t.description ? ` · ${t.description}` : ''}
+                      {getBadges(t).some((b) => b.kind === 'personal') ? ' · ⚠️ 연말정산 제외 확인' : getBadges(t).some((b) => b.kind === 'overseas') ? ' · 🌐 해외결제' : ''}
+                    </div>
                   </div>
-                  <div className="mt-0.5 truncate text-[16.5px] font-bold text-slate-900">{t.vendor || '(거래처 없음)'}</div>
-                  <div className="truncate text-[14px] text-slate-500">
-                    {t.account}
-                    {t.description ? ` · ${t.description}` : ''}
-                    {getBadges(t).some((b) => b.kind === 'personal') ? ' · ⚠️ 연말정산 제외 확인' : getBadges(t).some((b) => b.kind === 'overseas') ? ' · 🌐 해외결제' : ''}
+                  <div className={`shrink-0 text-right text-[18px] font-extrabold tabular ${rec.apportioned ? 'text-emerald-800' : t.type === '수입' ? 'text-emerald-700' : 'text-slate-900'}`}>
+                    {formatWon(rec.apportioned ? rec.total : t.total)}
+                    {rec.apportioned ? <div className="text-[12px] font-semibold text-violet-700">원결제 {formatWon(rec.originalTotal)}</div> : null}
                   </div>
-                </div>
-                <div className={`shrink-0 text-right text-[18px] font-extrabold tabular ${t.type === '수입' ? 'text-emerald-700' : 'text-slate-900'}`}>
-                  {formatWon(t.total)}
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         </section>
       ) : null}

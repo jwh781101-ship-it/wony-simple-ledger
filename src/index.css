@@ -24,6 +24,7 @@ body {
   overflow-wrap: anywhere;
 }
 
+
 button,
 select,
 input,
@@ -52,8 +53,50 @@ body.modal-open {
   overflow: hidden;
 }
 
+/* 소명 리포트 인쇄 전용 블록(화면에서는 숨김) */
+.evidence-print-only {
+  display: none;
+}
+
 @media print {
   .no-print {
     display: none !important;
+  }
+
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+
+  body.evidence-report-open #root {
+    display: none !important;
+  }
+
+  body.evidence-report-open .evidence-print-only {
+    display: block !important;
+    color: #000;
+    font-size: 11.5px;
+  }
+
+  .evidence-print-only table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .evidence-print-only th,
+  .evidence-print-only td {
+    border: 1px solid #94a3b8 !important;
+    padding: 3px 5px !important;
+    text-align: left;
+    vertical-align: top;
+    word-break: break-all;
+  }
+
+  .evidence-print-only thead {
+    display: table-header-group;
+  }
+
+  .evidence-print-only tfoot {
+    display: table-row-group;
   }
 }

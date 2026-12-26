@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Save, X } from 'lucide-react';
+import { Save, X, Paperclip, Link2, StickyNote } from 'lucide-react';
 import {
-  METHODS, TYPES, accountsForType, formatWon, getBadges, isValidISODate, parseAmountStrict,
-  roundWon, todayISO, vatFromSupply,
+  METHODS, RATIO_PRESETS, TYPES, accountsForType, clampRatio, formatWon, getBadges, isValidISODate,
+  normalizeEvidenceUrl, parseAmountStrict, roundWon, todayISO, vatFromSupply,
 } from '../lib/ledger.js';
 import { Modal, FieldLabel, BadgeChip, inputCls, selectCls, primaryBtn, secondaryBtn } from './ui.jsx';
 
@@ -25,6 +25,9 @@ function initForm(initial) {
       vatMode: 'auto',
       vat: '0',
       overseas: false,
+      evidenceUrl: '',
+      evidenceMemo: '',
+      businessRatio: '100',
     };
   }
   let vatMode = 'manual';
@@ -41,6 +44,9 @@ function initForm(initial) {
     vatMode,
     vat: String(initial.vat ?? '0'),
     overseas: !!initial.overseas,
+    evidenceUrl: initial.evidenceUrl || '',
+    evidenceMemo: initial.evidenceMemo || '',
+    businessRatio: String(initial.businessRatio ?? 100),
   };
 }
 
@@ -69,6 +75,11 @@ export default function TransactionForm({ open, initial, extraAccounts = [], onC
         ? vatFromSupply(supplyNum ?? 0)
         : parseAmountStrict(form.vat) ?? 0;
   const total = roundWon(supplyNum ?? 0) + roundWon(vatNum);
+
+  const ratioApplies = form.type !== '수입';
+  const ratioNum = ratioApplies ? clampRatio(form.businessRatio) : 100;
+  const recognizedSupply = Math.round((roundWon(supplyNum ?? 0) * ratioNum) / 100);
+  const recognizedTotal = Math.round((total * ratioNum) / 100);
 
   const badges = getBadges({ type: form.type, method: form.method, overseas: form.overseas });
 
@@ -148,6 +159,9 @@ export default function TransactionForm({ open, initial, extraAccounts = [], onC
       total: supply + vat,
       overseas: form.overseas,
       vatMode,
+      evidenceUrl: normalizeEvidenceUrl(form.evidenceUrl),
+      evidenceMemo: form.evidenceMemo.trim(),
+      businessRatio: ratioApplies ? ratioNum : 100,
     });
   };
 
@@ -325,6 +339,103 @@ export default function TransactionForm({ open, initial, extraAccounts = [], onC
             </span>
           </span>
         </label>
+
+        <section className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4" aria-label="취재·소명 증빙">
+          <div className="flex items-center gap-2 text-[16px] font-extrabold text-slate-800">
+            <Paperclip size={18} className="text-emerald-700" /> 취재 · 소명 증빙
+            <span className="text-[13px] font-semibold text-slate-500">(선택)</span>
+          </div>
+          <p className="mt-1 text-[13.5px] leading-relaxed text-slate-600">
+            여행·맛집 취재처럼 업무와 가사가 섞인 지출에 증빙 링크·메모와 업무 비율을 남겨 두면, 나중에 세무서 해명자료를 바로 뽑을 수 있습니다.
+          </p>
+
+          {ratioApplies ? (
+            <div className="mt-3">
+              <FieldLabel htmlFor="tx-ratio">업무 비율 (%)</FieldLabel>
+              <div className="flex items-center gap-2">
+                <input
+                  id="tx-ratio"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={Math.min(100, Math.max(0, Number.isFinite(Number(ratioNum)) ? Number(ratioNum) : 100))}
+                  onChange={(e) => set({ businessRatio: e.target.value })}
+                  className="h-3 min-w-0 flex-1 accent-emerald-700"
+                  aria-label="업무 비율 슬라이더"
+                />
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  max="100"
+                  step="0.1"
+                  aria-label="업무 비율 직접 입력"
+                  value={form.businessRatio}
+                  onChange={(e) => set({ businessRatio: e.target.value })}
+                  className="w-20 min-h-11 rounded-xl border border-slate-300 bg-white px-2 py-1.5 text-right text-[16px] font-bold text-slate-900 tabular focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                />
+                <span className="text-[15px] font-bold text-slate-700">%</span>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="업무 비율 빠른 선택">
+                {RATIO_PRESETS.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    aria-pressed={Number(ratioNum) === p}
+                    onClick={() => set({ businessRatio: String(p) })}
+                    className={`min-h-9 rounded-full border px-3.5 py-1 text-[14.5px] font-bold ${
+                      Number(ratioNum) === p
+                        ? 'border-emerald-700 bg-emerald-700 text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {p}%
+                  </button>
+                ))}
+              </div>
+              <div className="mt-2 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-[14px] leading-relaxed text-slate-700" data-testid="form-ratio-preview">
+                원 결제 <span className="font-bold tabular">{formatWon(total)}</span> →{' '}
+                <strong className="font-extrabold text-emerald-800 tabular">인정 경비 {formatWon(recognizedTotal)}</strong>
+                <span className="block text-[12.5px] text-slate-500">
+                  공급가액 {formatWon(roundWon(supplyNum ?? 0))} × {ratioNum}% = {formatWon(recognizedSupply)} (부가세 포함 인정액 {formatWon(recognizedTotal)})
+                  {ratioNum === 0 ? ' · 경비로 인정하지 않습니다(장부 합계 제외)' : ''}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-2 text-[13.5px] text-slate-500">수입 거래는 업무 비율을 적용하지 않습니다(100%).</p>
+          )}
+
+          <div className="mt-3">
+            <FieldLabel htmlFor="tx-evidence-url">
+              <span className="inline-flex items-center gap-1.5"><Link2 size={15} /> 증빙 · 포스팅 URL</span>
+            </FieldLabel>
+            <input
+              id="tx-evidence-url"
+              type="url"
+              inputMode="url"
+              value={form.evidenceUrl}
+              onChange={(e) => set({ evidenceUrl: e.target.value })}
+              placeholder="https://blog.naver.com/... · 유튜브 쇼츠 · 제휴 링크"
+              className={inputCls}
+              autoComplete="off"
+            />
+          </div>
+          <div className="mt-3">
+            <FieldLabel htmlFor="tx-evidence-memo">
+              <span className="inline-flex items-center gap-1.5"><StickyNote size={15} /> 취재 메모</span>
+            </FieldLabel>
+            <textarea
+              id="tx-evidence-memo"
+              rows={3}
+              value={form.evidenceMemo}
+              onChange={(e) => set({ evidenceMemo: e.target.value })}
+              placeholder="날짜 · 장소 · 목적 · 촬영/작성한 콘텐츠 (예: 2026-12-20 속초 A식당 리뷰 발행 · 2인 중 본인 몫)"
+              className={inputCls + ' min-h-24 leading-relaxed'}
+            />
+          </div>
+        </section>
 
         {badges.length ? (
           <div className="flex flex-col gap-2" aria-live="polite">

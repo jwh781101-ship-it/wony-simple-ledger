@@ -8,6 +8,9 @@ import {
   findHeaderRow, inferColumns, buildImportRows, recalcImportRow, setImportRowVatMode,
   buildLedgerSheet, buildSummarySheet, normalizeTransaction, dedupeKey, accountsForType,
   availableYears, formatWon, parseAmountStrict, toNumber, normalizeMethodText,
+  recognizedAmounts, clampRatio, getBusinessRatio, normalizeEvidenceUrl, isHttpUrl,
+  hasEvidence, hasEvidenceUrl, hasEvidenceMemo, evidenceStatus, matchesEvidenceFilter,
+  buildEvidenceSheet, buildEvidenceCsv, evidenceRows, EVIDENCE_HEADERS,
 } from '../src/lib/ledger.js';
 import { ledgerWorkbookBytes } from '../src/lib/excel.js';
 
@@ -310,7 +313,7 @@ test('엑셀 워크북 바이트 생성 → 다시 읽어 시트 확인', () => 
   const tx = sampleTransactions();
   const bytes = ledgerWorkbookBytes(tx, 2026);
   const wb = XLSX.read(bytes, { type: 'array' });
-  assert.deepEqual(wb.SheetNames, ['간편장부', '계정과목별 합계표']);
+  assert.deepEqual(wb.SheetNames, ['간편장부', '계정과목별 합계표', '취재증빙·안분명세']);
   const ws = wb.Sheets['간편장부'];
   const aoa = XLSX.utils.sheet_to_json(ws, { header: 1 });
   assert.equal(aoa[0][0], '간편장부 (2026년 귀속)');
@@ -335,3 +338,177 @@ test('거래 정규화·중복 키·계정 목록', () => {
   assert.ok(accountsForType('비용', ['특별비']).includes('특별비'));
   assert.equal(accountsForType('수입', ['특별비']).includes('특별비'), true);
 });
+
+test('안분 비율·인정 금액 계산 (0 / 33 / 50 / 100%)', () => {
+  const base = { type: '비용', supply: 30000, vat: 3000, total: 33000 };
+  const r100 = recognizedAmounts({ ...base, businessRatio: 100 });
+  assert.equal(r100.ratio, 100);
+  assert.equal(r100.apportioned, false);
+  assert.equal(r100.supply, 30000);
+  assert.equal(r100.vat, 3000);
+  assert.equal(r100.total, 33000);
+
+  const r50 = recognizedAmounts({ ...base, businessRatio: 50 });
+  assert.equal(r50.apportioned, true);
+  assert.equal(r50.supply, 15000);
+  assert.equal(r50.vat, 1500);
+  assert.equal(r50.total, 16500);
+  assert.equal(r50.originalTotal, 33000);
+
+  const r33 = recognizedAmounts({ ...base, businessRatio: 33 });
+  assert.equal(r33.supply, 9900);
+  assert.equal(r33.vat, 990);
+  assert.equal(r33.total, 10890);
+
+  const r0 = recognizedAmounts({ ...base, businessRatio: 0 });
+  assert.equal(r0.supply, 0);
+  assert.equal(r0.vat, 0);
+  assert.equal(r0.total, 0);
+  assert.equal(r0.originalTotal, 33000);
+  assert.equal(r0.apportioned, true);
+
+  // 값이 없는 기존 거래는 100%로 간주
+  assert.equal(recognizedAmounts(base).ratio, 100);
+  assert.equal(recognizedAmounts(base).total, 33000);
+  // 범위 밖·잘못된 값 보정
+  assert.equal(clampRatio(150), 100);
+  assert.equal(clampRatio(-5), 0);
+  assert.equal(clampRatio('abc'), 100);
+  assert.equal(clampRatio(''), 100);
+  // 수입 거래는 안분 대상이 아니다
+  assert.equal(getBusinessRatio({ type: '수입', businessRatio: 33 }), 100);
+  assert.equal(recognizedAmounts({ type: '수입', supply: 10000, vat: 1000, total: 11000, businessRatio: 33 }).supply, 10000);
+  // 반올림: 10,000 × 33% = 3,300
+  assert.equal(recognizedAmounts({ type: '비용', supply: 10000, vat: 0, total: 10000, businessRatio: 33 }).total, 3300);
+});
+
+test('거래 정규화 — 증빙 필드·하위 호환', () => {
+  const old = normalizeTransaction({ date: '2026-12-05', type: '비용', vendor: 'OPENAI', supply: 29700, vat: 0, overseas: true, total: 29700 });
+  assert.equal(old.businessRatio, 100);
+  assert.equal(old.evidenceUrl, '');
+  assert.equal(old.evidenceMemo, '');
+  assert.equal(recognizedAmounts(old).total, 29700);
+
+  const full = normalizeTransaction({ ...old, evidenceUrl: ' blog.naver.com/woni/123 ', evidenceMemo: ' 속초 리뷰 취재 ', businessRatio: 50 });
+  assert.equal(full.evidenceUrl, 'https://blog.naver.com/woni/123');
+  assert.equal(full.evidenceMemo, '속초 리뷰 취재');
+  assert.equal(full.businessRatio, 50);
+  assert.equal(isHttpUrl(full.evidenceUrl), true);
+  assert.equal(isHttpUrl('javascript:alert(1)'), false);
+  assert.equal(isHttpUrl('메모만'), false);
+  assert.equal(normalizeEvidenceUrl('https://youtu.be/abc'), 'https://youtu.be/abc');
+
+  assert.equal(normalizeTransaction({ ...old, businessRatio: -10 }).businessRatio, 0);
+  assert.equal(normalizeTransaction({ ...old, businessRatio: '150' }).businessRatio, 100);
+  assert.equal(normalizeTransaction({ ...old, type: '수입', businessRatio: 50 }).businessRatio, 100);
+
+  assert.equal(hasEvidence(old), false);
+  assert.equal(hasEvidenceUrl(full), true);
+  assert.equal(hasEvidenceMemo(full), true);
+  assert.equal(hasEvidence(normalizeTransaction({ ...old, evidenceMemo: '메모' })), true);
+  assert.equal(evidenceStatus(full).apportioned, true);
+
+  // 필터
+  assert.equal(matchesEvidenceFilter(full, 'evidence'), true);
+  assert.equal(matchesEvidenceFilter(full, 'apportioned'), true);
+  assert.equal(matchesEvidenceFilter(old, 'evidence'), false);
+  assert.equal(matchesEvidenceFilter(old, 'apportioned'), false);
+  assert.equal(matchesEvidenceFilter(old, 'all'), true);
+});
+
+test('안분 반영 집계 — 합계·계정과목·부가세', () => {
+  const tx = [
+    { id: 'a', date: '2026-12-10', type: '비용', vendor: '호텔', account: '여비교통비', method: '사업용 신용카드', supply: 100000, vat: 10000, total: 110000, businessRatio: 50 },
+    { id: 'b', date: '2026-12-11', type: '비용', vendor: '주유소', account: '여비교통비', method: '사업용 신용카드', supply: 50000, vat: 5000, total: 55000, businessRatio: 0 },
+    { id: 'c', date: '2026-12-12', type: '비용', vendor: 'OPENAI', account: '지급수수료(AI·서버)', method: '사업용 신용카드', supply: 30000, vat: 0, total: 30000, overseas: true },
+    { id: 'd', date: '2026-12-13', type: '수입', vendor: '플레이', account: '매출', method: '사업용 계좌', supply: 500000, vat: 50000, total: 550000, businessRatio: 33 },
+  ].map((t) => normalizeTransaction(t));
+  const s = summarize(tx, 2026);
+  assert.equal(s.income, 500000);
+  assert.equal(s.expense, 80000); // 호텔 50% 50,000 + 주유 0% 0 + OPENAI 30,000
+  assert.equal(s.expenseVat, 5000);
+  assert.equal(s.expenseTotal, 85000);
+  assert.equal(s.expenseOriginal, 180000);
+  assert.equal(s.expenseOriginalTotal, 195000);
+  assert.equal(s.businessIncome, 420000);
+  assert.equal(s.deductibleVat, 5000); // 호텔 부가세 50%만 공제
+  assert.equal(s.apportionedCount, 2);
+  assert.equal(s.apportionedExpense, 2);
+  const row = s.byAccount.find((r) => r.account === '여비교통비');
+  assert.equal(row.amount, 50000);
+  assert.equal(row.vat, 5000);
+  assert.equal(row.count, 2);
+  assert.equal(s.monthly[11].expense, 80000);
+  assert.ok(Math.abs(s.byAccount.reduce((a, r) => a + r.share, 0) - 100) < 0.001);
+
+  const sNoRatio = summarize(sampleTransactions().map((t) => normalizeTransaction(t)), 2026);
+  assert.equal(sNoRatio.expense, 348291);
+  assert.equal(sNoRatio.apportionedCount, 0);
+});
+
+test('간편장부 시트 — 안분 반영 금액·비고, 증빙 시트·CSV', () => {
+  const tx = sampleTransactions().concat([
+    normalizeTransaction({
+      date: '2026-12-20', type: '비용', vendor: '속초 호텔', description: '숙박', method: '사업용 신용카드',
+      account: '여비교통비', supply: 100000, vat: 10000, total: 110000, businessRatio: 50,
+      evidenceUrl: 'https://blog.naver.com/woni/1', evidenceMemo: '속초 리뷰 취재, 사진 12장',
+    }),
+  ]);
+  const sheet = buildLedgerSheet(tx, 2026);
+  const row = sheet.aoa.find((r) => r[2] === '속초 호텔');
+  assert.equal(row[5], 50000);
+  assert.equal(row[6], 5000);
+  assert.ok(row[8].includes('업무비율 50%'));
+  assert.ok(row[8].includes('원결제 110,000원'));
+  assert.ok(row[8].includes('증빙 https://blog.naver.com/woni/1'));
+  assert.ok(row[8].includes('취재메모 있음'));
+  const total = sheet.aoa[sheet.aoa.length - 1];
+  assert.equal(total[5], 348291 + 50000);
+  assert.equal(total[6], 14109 + 5000);
+
+  const ev = buildEvidenceSheet(tx, 2026);
+  assert.ok(ev.aoa[0][0].includes('취재·소명 증빙 및 안분 계산표'));
+  assert.deepEqual(ev.aoa[3], EVIDENCE_HEADERS);
+  for (const col of ['업무비율(%)', '원결제액', '인정경비액', '증빙URL', '취재메모']) {
+    assert.ok(EVIDENCE_HEADERS.includes(col), col);
+  }
+  const evRow = ev.aoa.find((r) => r[2] === '속초 호텔');
+  assert.equal(evRow[6], 50);
+  assert.equal(evRow[7], 110000);
+  assert.equal(evRow[8], 55000);
+  assert.equal(evRow[9], 50000);
+  assert.equal(evRow[10], 5000);
+  assert.equal(evRow[11], 'https://blog.naver.com/woni/1');
+  assert.equal(evRow[12], '속초 리뷰 취재, 사진 12장');
+  const evTotal = ev.aoa[ev.aoa.length - 1];
+  const nonIncome = tx.filter((t) => t.type !== '수입');
+  const expectedOriginal = nonIncome.reduce((a, t) => a + t.total, 0);
+  assert.equal(evTotal[7], expectedOriginal);
+  assert.equal(evTotal[8], expectedOriginal - 55000); // 호텔 110,000 → 50% 55,000
+  assert.equal(evTotal[9], 348291 + 50000 + 1200000); // 비용 + 호텔 안분 + 고정자산
+  assert.equal(evTotal[10], 14109 + 5000 + 120000);
+  assert.equal(evRowsCount(ev), nonIncome.length);
+
+  const csv = buildEvidenceCsv(tx, 2026);
+  const lines = csv.split('\r\n');
+  assert.equal(lines[0], EVIDENCE_HEADERS.join(','));
+  assert.ok(csv.includes('"속초 리뷰 취재, 사진 12장"')); // 쉼표 포함 셀 인용
+  assert.ok(csv.includes('https://blog.naver.com/woni/1'));
+  assert.equal(lines.length, 1 + nonIncome.length);
+
+  // 워크북에 세 번째 시트가 생기고, 다시 읽으면 값이 보존된다
+  const wb = XLSX.read(ledgerWorkbookBytes(tx, 2026), { type: 'array' });
+  assert.deepEqual(wb.SheetNames, ['간편장부', '계정과목별 합계표', '취재증빙·안분명세']);
+  const aoa3 = XLSX.utils.sheet_to_json(wb.Sheets['취재증빙·안분명세'], { header: 1 });
+  assert.deepEqual(aoa3[3], EVIDENCE_HEADERS);
+  assert.ok(aoa3.some((r) => r[2] === '속초 호텔' && r[6] === 50 && r[8] === 55000));
+  // 합계 시트의 필요경비는 안분 반영
+  const aoa2 = XLSX.utils.sheet_to_json(wb.Sheets['계정과목별 합계표'], { header: 1 });
+  const expRow = aoa2.find((r) => r[0] === '필요경비 합계');
+  assert.equal(expRow[3], 348291 + 50000);
+});
+
+function evRowsCount(sheet) {
+  // 4행(0~3)이 머리글, 마지막 1행이 합계
+  return sheet.aoa.length - 4 - 1;
+}

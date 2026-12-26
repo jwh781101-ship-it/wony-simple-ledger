@@ -248,6 +248,109 @@ export function getBadges(t) {
   return badges;
 }
 
+// ---------- 취재·소명 증빙 · 안분 ----------
+
+export const RATIO_PRESETS = [100, 50, 33, 0];
+
+export const EVIDENCE_FILTERS = [
+  { key: 'all', label: '전체' },
+  { key: 'evidence', label: '증빙 첨부' },
+  { key: 'apportioned', label: '안분 적용' },
+];
+
+/** 업무 안분 비율(0~100%). 값이 없으면 100(전액 인정). */
+export function clampRatio(v) {
+  if (v === '' || v == null) return 100;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 100;
+  return Math.round(Math.min(100, Math.max(0, n)) * 10) / 10;
+}
+
+/** 증빙 URL을 정리한다. 스킴이 없고 도메인처럼 보이면 https://를 붙인다. */
+export function normalizeEvidenceUrl(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^(www\.)?[\w-]+(\.[\w-]+)+([/?#].*)?$/i.test(s)) return `https://${s}`;
+  return s;
+}
+
+export function isHttpUrl(s) {
+  try {
+    const u = new URL(String(s ?? '').trim());
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function urlHost(s) {
+  try {
+    return new URL(String(s ?? '').trim()).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+/** 수입 거래는 안분 대상이 아니므로 100%로 본다. */
+export function getBusinessRatio(t) {
+  if (!t || t.type === '수입') return 100;
+  return clampRatio(t.businessRatio);
+}
+
+/**
+ * 원 결제 금액과 안분(업무비율) 반영 인정 금액을 함께 계산한다.
+ * - ratio 100% 이면 모든 값이 원래 금액과 동일하다.
+ * - recognized supply/vat/total = Math.round(원금 × 비율 / 100)
+ */
+export function recognizedAmounts(t) {
+  const ratio = getBusinessRatio(t);
+  const supply = roundWon(t?.supply);
+  const vat = roundWon(t?.vat);
+  const originalTotal = t?.total != null ? roundWon(t.total) : supply + vat;
+  const recSupply = ratio === 100 ? supply : Math.round((supply * ratio) / 100);
+  const recVat = ratio === 100 ? vat : Math.round((vat * ratio) / 100);
+  return {
+    ratio,
+    apportioned: ratio < 100,
+    supply: recSupply,
+    vat: recVat,
+    total: recSupply + recVat,
+    originalSupply: supply,
+    originalVat: vat,
+    originalTotal,
+  };
+}
+
+export function hasEvidenceUrl(t) {
+  return !!String(t?.evidenceUrl || '').trim();
+}
+
+export function hasEvidenceMemo(t) {
+  return !!String(t?.evidenceMemo || '').trim();
+}
+
+export function hasEvidence(t) {
+  return hasEvidenceUrl(t) || hasEvidenceMemo(t);
+}
+
+export function evidenceStatus(t) {
+  const rec = recognizedAmounts(t);
+  return {
+    ...rec,
+    hasUrl: hasEvidenceUrl(t),
+    hasMemo: hasEvidenceMemo(t),
+    hasEvidence: hasEvidence(t),
+  };
+}
+
+/** 거래내역 소명 필터: 전체 / 증빙 첨부(URL 또는 취재 메모) / 안분 적용(<100%) */
+export function matchesEvidenceFilter(t, filter) {
+  if (filter === 'evidence') return hasEvidence(t);
+  if (filter === 'apportioned') return getBusinessRatio(t) < 100;
+  return true;
+}
+
 // ---------- 거래 정규화 ----------
 
 export function newId() {
@@ -288,6 +391,9 @@ export function normalizeTransaction(raw = {}) {
     total,
     overseas,
     vatMode: raw.vatMode === 'zero' || raw.vatMode === 'manual' ? raw.vatMode : 'auto',
+    evidenceUrl: normalizeEvidenceUrl(raw.evidenceUrl),
+    evidenceMemo: String(raw.evidenceMemo || '').trim(),
+    businessRatio: type === '수입' ? 100 : clampRatio(raw.businessRatio),
     createdAt: raw.createdAt || new Date().toISOString(),
   };
 }
@@ -310,19 +416,24 @@ export function summarize(transactions, year) {
   const assets = list.filter((t) => t.type === '고정자산');
 
   const sum = (arr, key) => arr.reduce((s, t) => s + (Number(t[key]) || 0), 0);
+  // 비용·고정자산은 업무비율(businessRatio)을 반영한 인정 금액으로 집계한다. (100%면 원금과 동일)
+  const sumRecognized = (arr, key) => arr.reduce((s, t) => s + recognizedAmounts(t)[key], 0);
 
   const income = sum(incomes, 'supply');
   const incomeVat = sum(incomes, 'vat');
   const incomeTotal = sum(incomes, 'total');
-  const expense = sum(expenses, 'supply');
-  const expenseVat = sum(expenses, 'vat');
-  const expenseTotal = sum(expenses, 'total');
-  const asset = sum(assets, 'supply');
-  const assetVat = sum(assets, 'vat');
-  const assetTotal = sum(assets, 'total');
+  const expense = sumRecognized(expenses, 'supply');
+  const expenseVat = sumRecognized(expenses, 'vat');
+  const expenseTotal = sumRecognized(expenses, 'total');
+  const expenseOriginal = sum(expenses, 'supply');
+  const expenseOriginalTotal = sum(expenses, 'total');
+  const asset = sumRecognized(assets, 'supply');
+  const assetVat = sumRecognized(assets, 'vat');
+  const assetTotal = sumRecognized(assets, 'total');
+  const assetOriginalTotal = sum(assets, 'total');
 
   const businessIncome = income - expense;
-  const deductibleVat = list.filter(isVatDeductible).reduce((s, t) => s + (Number(t.vat) || 0), 0);
+  const deductibleVat = list.filter(isVatDeductible).reduce((s, t) => s + recognizedAmounts(t).vat, 0);
   const salesVat = incomeVat;
 
   const monthly = Array.from({ length: 12 }, (_, i) => ({
@@ -335,7 +446,7 @@ export function summarize(transactions, year) {
     const m = Number(String(t.date || '').slice(5, 7));
     if (m >= 1 && m <= 12) {
       const row = monthly[m - 1];
-      const v = Number(t.supply) || 0;
+      const v = recognizedAmounts(t).supply;
       if (t.type === '수입') row.income += v;
       else if (t.type === '비용') row.expense += v;
       else if (t.type === '고정자산') row.asset += v;
@@ -346,8 +457,9 @@ export function summarize(transactions, year) {
   for (const t of expenses) {
     const k = t.account || '기타경비';
     const cur = accountMap.get(k) || { account: k, amount: 0, vat: 0, count: 0 };
-    cur.amount += Number(t.supply) || 0;
-    cur.vat += Number(t.vat) || 0;
+    const rec = recognizedAmounts(t);
+    cur.amount += rec.supply;
+    cur.vat += rec.vat;
     cur.count += 1;
     accountMap.set(k, cur);
   }
@@ -357,6 +469,11 @@ export function summarize(transactions, year) {
 
   const personalWarnings = list.filter(needsPersonalCardWarning).length;
   const overseasCount = list.filter((t) => t.overseas).length;
+  const apportionedCount = list.filter((t) => t.type !== '수입' && recognizedAmounts(t).apportioned).length;
+  const apportionedExpense = expenses.filter((t) => recognizedAmounts(t).apportioned).length;
+  const evidenceUrlCount = list.filter(hasEvidenceUrl).length;
+  const evidenceMemoCount = list.filter(hasEvidenceMemo).length;
+  const evidencedCount = list.filter(hasEvidence).length;
 
   return {
     year: Number(year),
@@ -368,9 +485,12 @@ export function summarize(transactions, year) {
     expense,
     expenseVat,
     expenseTotal,
+    expenseOriginal,
+    expenseOriginalTotal,
     asset,
     assetVat,
     assetTotal,
+    assetOriginalTotal,
     businessIncome,
     deductibleVat,
     salesVat,
@@ -378,6 +498,11 @@ export function summarize(transactions, year) {
     byAccount,
     personalWarnings,
     overseasCount,
+    apportionedCount,
+    apportionedExpense,
+    evidenceUrlCount,
+    evidenceMemoCount,
+    evidencedCount,
   };
 }
 
@@ -663,10 +788,14 @@ export function buildLedgerSheet(transactions, year) {
   let tAsset = 0;
 
   for (const t of list) {
+    const rec = recognizedAmounts(t);
     const notes = [`[${t.account || ''}]`, t.method || ''];
     if (t.overseas) notes.push('해외결제(연말정산 카드공제 비대상 · 부가세 매입공제 제외)');
     if (needsPersonalCardWarning(t)) notes.push('⚠️ 연말정산 간소화 제외 필요(이중공제 방지)');
     if (t.type === '고정자산' && (Number(t.vat) || 0) !== 0) notes.push(`부가세 ${formatWon(t.vat)}`);
+    if (rec.apportioned) notes.push(`업무비율 ${rec.ratio}% 안분(원결제 ${formatWon(rec.originalTotal)} → 인정 ${formatWon(rec.total)})`);
+    if (hasEvidenceUrl(t)) notes.push(`증빙 ${t.evidenceUrl}`);
+    if (hasEvidenceMemo(t)) notes.push('취재메모 있음');
     const note = notes.filter(Boolean).join(' · ');
     const content = t.description || t.account || '';
     const supply = Number(t.supply) || 0;
@@ -677,13 +806,15 @@ export function buildLedgerSheet(transactions, year) {
       tIncome += supply;
       tIncomeVat += vat;
     } else if (t.type === '고정자산') {
-      const acq = Number.isFinite(Number(t.total)) ? Number(t.total) : supply + vat;
+      // 고정자산 증감 = 안분 반영 인정 취득액(업무비율 100%면 합계와 동일)
+      const acq = rec.total;
       aoa.push([t.date, content, t.vendor || '', '', '', '', '', acq, note]);
       tAsset += acq;
     } else {
-      aoa.push([t.date, content, t.vendor || '', '', '', supply, vat, '', note]);
-      tExpense += supply;
-      tExpenseVat += vat;
+      // 비용 금액·부가세 = 안분 반영 인정 금액
+      aoa.push([t.date, content, t.vendor || '', '', '', rec.supply, rec.vat, '', note]);
+      tExpense += rec.supply;
+      tExpenseVat += rec.vat;
     }
   }
 
@@ -721,10 +852,11 @@ export function buildSummarySheet(transactions, year) {
       if (t.type !== type) continue;
       const k = t.account || '기타경비';
       const cur = map.get(k) || { account: k, count: 0, supply: 0, vat: 0, total: 0 };
+      const rec = recognizedAmounts(t);
       cur.count += 1;
-      cur.supply += Number(t.supply) || 0;
-      cur.vat += Number(t.vat) || 0;
-      cur.total += Number(t.total) || 0;
+      cur.supply += rec.supply;
+      cur.vat += rec.vat;
+      cur.total += rec.total;
       map.set(k, cur);
     }
     return [...map.values()].sort((a, b) => b.supply - a.supply);
@@ -749,12 +881,16 @@ export function buildSummarySheet(transactions, year) {
   const summaryTitleRow = aoa.length;
   aoa.push(['■ 신고 참고 요약', '', '', '']);
   aoa.push(['총수입금액 (공급가액)', s.income, '원']);
-  aoa.push(['총 필요경비 (공급가액)', s.expense, '원']);
+  aoa.push(['총 필요경비 (공급가액 · 안분 반영)', s.expense, '원']);
   aoa.push(['사업소득 (총수입 − 필요경비)', s.businessIncome, s.businessIncome < 0 ? '결손금' : '이익']);
-  aoa.push(['부가세 공제 대상 매입세액', s.deductibleVat, '원']);
+  aoa.push(['부가세 공제 대상 매입세액 (안분 반영)', s.deductibleVat, '원']);
   aoa.push(['매출세액 (수입분 부가세)', s.salesVat, '원']);
   aoa.push(['고정자산 취득액 (참고·감가상각 대상)', s.assetTotal, '원']);
   aoa.push(['연말정산 간소화 제외 필요 (개인카드 국내결제)', s.personalWarnings, '건']);
+  aoa.push(['원 결제 필요경비 (안분 전 공급가액)', s.expenseOriginal, '원']);
+  aoa.push(['안분 적용 거래', s.apportionedCount, '건']);
+  aoa.push(['증빙 URL 첨부 거래', s.evidenceUrlCount, '건']);
+  aoa.push(['취재 메모 기록 거래', s.evidenceMemoCount, '건']);
 
   const merges = [
     { s: { r: 0, c: 0 }, e: { r: 0, c: 5 } },
@@ -764,4 +900,122 @@ export function buildSummarySheet(transactions, year) {
 
   const cols = [{ wch: 34 }, { wch: 26 }, { wch: 8 }, { wch: 16 }, { wch: 14 }, { wch: 16 }];
   return { aoa, merges, cols };
+}
+
+// ---------- 취재·소명 증빙 / 안분 계산표 (해명자료 제출용) ----------
+
+export const EVIDENCE_HEADERS = [
+  '일자', '구분', '거래처', '내용', '계정과목', '결제수단',
+  '업무비율(%)', '원결제액', '인정경비액', '인정공급가액', '인정부가세', '증빙URL', '취재메모',
+];
+
+/**
+ * 해명자료 제출용 소명 대상 행: 비용·고정자산 전체 + 증빙(URL·메모)이 붙은 수입.
+ * 금액: 원결제액 = 부가세 포함 총액, 인정경비액 = 업무비율 반영 총액.
+ */
+export function evidenceRows(transactions, year) {
+  const list = filterByYear(transactions, year)
+    .filter((t) => t.type !== '수입' || hasEvidence(t))
+    .slice()
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+
+  return list.map((t) => {
+    const rec = recognizedAmounts(t);
+    const isIncome = t.type === '수입';
+    return {
+      date: t.date,
+      type: t.type,
+      vendor: t.vendor || '',
+      description: t.description || '',
+      account: t.account || '',
+      method: t.method || '',
+      ratio: isIncome ? '' : rec.ratio,
+      originalTotal: rec.originalTotal,
+      recognizedTotal: isIncome ? '' : rec.total,
+      recognizedSupply: isIncome ? '' : rec.supply,
+      recognizedVat: isIncome ? '' : rec.vat,
+      apportioned: rec.apportioned,
+      evidenceUrl: t.evidenceUrl || '',
+      evidenceMemo: t.evidenceMemo || '',
+    };
+  });
+}
+
+export function buildEvidenceSheet(transactions, year) {
+  const rows = evidenceRows(transactions, year);
+  const s = summarize(transactions, year);
+  const aoa = [];
+  aoa.push([`취재·소명 증빙 및 안분 계산표 (${year}년 귀속)`, '', '', '', '', '', '', '', '', '', '', '', '']);
+  aoa.push([
+    `상호: ${BIZ.name}`, '', '', `사업자등록번호: ${BIZ.regNo}`, '', `대표자: ${BIZ.ceo} · 개업일: ${BIZ.openDate}`, '', '', '', '', '', '', '',
+  ]);
+  aoa.push([
+    `안분 적용 ${s.apportionedCount}건 · 증빙 URL ${s.evidenceUrlCount}건 · 취재 메모 ${s.evidenceMemoCount}건 · 인정경비액은 업무비율을 반영한 부가세 포함 금액 (간편장부 시트의 금액은 공급가액 기준 안분 반영)`, '', '', '', '', '', '', '', '', '', '', '', '',
+  ]);
+  aoa.push(EVIDENCE_HEADERS);
+
+  let tOriginal = 0;
+  let tRecognized = 0;
+  let tSupply = 0;
+  let tVat = 0;
+  let apportionedRows = 0;
+
+  for (const r of rows) {
+    const isIncome = r.type === '수입';
+    aoa.push([
+      r.date, r.type, r.vendor, r.description, r.account, r.method,
+      isIncome ? '' : r.ratio, r.originalTotal,
+      isIncome ? '' : r.recognizedTotal,
+      isIncome ? '' : r.recognizedSupply,
+      isIncome ? '' : r.recognizedVat,
+      r.evidenceUrl, r.evidenceMemo,
+    ]);
+    if (!isIncome) {
+      tOriginal += r.originalTotal;
+      tRecognized += r.recognizedTotal;
+      tSupply += r.recognizedSupply;
+      tVat += r.recognizedVat;
+      if (r.apportioned) apportionedRows += 1;
+    }
+  }
+
+  aoa.push(['합계', '', '', `비용·고정자산 ${rows.filter((r) => r.type !== '수입').length}건 (안분 ${apportionedRows}건)`, '', '', '', tOriginal, tRecognized, tSupply, tVat, '', '']);
+
+  const merges = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 12 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 3 } },
+    { s: { r: 1, c: 4 }, e: { r: 1, c: 6 } },
+    { s: { r: 1, c: 7 }, e: { r: 1, c: 12 } },
+    { s: { r: 2, c: 0 }, e: { r: 2, c: 12 } },
+  ];
+
+  const cols = [
+    { wch: 12 }, { wch: 9 }, { wch: 20 }, { wch: 28 }, { wch: 20 }, { wch: 15 },
+    { wch: 11 }, { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 12 }, { wch: 44 }, { wch: 50 },
+  ];
+
+  return { aoa, merges, cols };
+}
+
+function csvCell(v) {
+  const s = String(v ?? '');
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/** 해명자료 제출용 취재일지·안분 계산표 CSV (Excel 한글 호환을 위해 BOM은 붙여 저장 시 추가) */
+export function buildEvidenceCsv(transactions, year) {
+  const rows = evidenceRows(transactions, year);
+  const lines = [EVIDENCE_HEADERS];
+  for (const r of rows) {
+    const isIncome = r.type === '수입';
+    lines.push([
+      r.date, r.type, r.vendor, r.description, r.account, r.method,
+      isIncome ? '' : r.ratio, r.originalTotal,
+      isIncome ? '' : r.recognizedTotal,
+      isIncome ? '' : r.recognizedSupply,
+      isIncome ? '' : r.recognizedVat,
+      r.evidenceUrl, r.evidenceMemo.replace(/\r?\n/g, ' '),
+    ]);
+  }
+  return lines.map((cols) => cols.map(csvCell).join(',')).join('\r\n');
 }

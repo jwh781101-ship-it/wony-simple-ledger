@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CalendarDays, Landmark, Lightbulb, AlertTriangle, Scale, ShieldAlert, BookMarked, Info } from 'lucide-react';
+import { CalendarDays, Landmark, Lightbulb, AlertTriangle, Scale, ShieldAlert, BookMarked, Info, Plane } from 'lucide-react';
 import { BIZ, formatWon } from '../lib/ledger.js';
 import { InfoBanner, inputCls, selectCls } from './ui.jsx';
 
@@ -131,7 +131,9 @@ export default function TaxGuideTab({ summary, year }) {
             </p>
             <div className="mt-2 text-[14px] font-extrabold text-slate-900">간편장부 대상</div>
             <p className="mt-1">
-              연 매출 <strong>7,500만 원 미만</strong> 소규모 개인사업자(복식부기 의무 없음)가 대상입니다. 이 앱의 국세청 간편장부 엑셀을 그대로 참고해 신고할 수 있습니다.
+              직전 연도 수입금액이 업종별 기준 <strong>미만</strong>이면 간편장부 대상(복식부기 의무 없음)입니다. 워니메이커스의 <strong>정보통신업</strong>은{' '}
+              <strong>1억 5천만 원 미만</strong>이 기준이고, 7,500만 원 기준은 부동산임대업·전문서비스업 등 일부 업종에 적용됩니다. 해당 연도 신규 개업 사업자도 간편장부 대상자입니다.
+              이 앱의 국세청 간편장부 엑셀을 그대로 참고해 신고할 수 있습니다.
             </p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-[15px] leading-relaxed text-slate-700">
@@ -247,6 +249,61 @@ export default function TaxGuideTab({ summary, year }) {
             )}
           </div>
         </div>
+      </Section>
+
+      {/* 여행·취재 경비 소명 요령 */}
+      <Section
+        icon={Plane}
+        title="여행·취재 경비 소명 요령"
+        subtitle="여행·맛집 취재처럼 업무와 가사가 섞인 지출을 필요경비로 방어하는 방법입니다."
+      >
+        <div className="grid gap-3 lg:grid-cols-2">
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-[15px] leading-relaxed text-slate-700">
+            <div className="text-[14px] font-extrabold text-slate-900">🧾 세무서 소명 요구 시 내는 서류 4종</div>
+            <ol className="mt-1.5 list-decimal space-y-1 pl-5">
+              <li>사업자등록증 — 미디어 콘텐츠 관련 <strong>부업종</strong>이 들어간 정정본</li>
+              <li>실제 발행 결과물 — 결제일과 맞는 블로그 글·영상 <strong>URL + 화면 캡처</strong> (수익화 링크 노출)</li>
+              <li>취재 일지 — 날짜·장소·목적·작성한 콘텐츠 목록 (장부의 <strong>소명 리포트</strong>로 바로 출력)</li>
+              <li>영수증 + 안분 계산표 — 전체 금액에서 <strong>본인(업무) 몫</strong>만 나눈 계산 근거</li>
+            </ol>
+          </div>
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-[15px] leading-relaxed text-slate-700">
+            <div className="text-[14px] font-extrabold text-slate-900">✅ 인정 확률을 높이는 5가지</div>
+            <ul className="mt-1.5 space-y-1.5">
+              <li>
+                <strong>① 부업종 먼저 추가</strong> — 홈택스 개인사업자등록 정정신고로{' '}
+                <strong>미디어 콘텐츠 창작업(921505·과세)</strong> 또는 1인 미디어 콘텐츠 창작자(940306·면세)를 넣어요. 현재 주업종은 정보통신업(722000)뿐입니다.
+              </li>
+              <li>
+                <strong>② 결제할 때부터 카드 분리</strong> — 가족 식사·추가 인원은 개인카드, 취재 본인 몫만 사업용 카드로.
+              </li>
+              <li>
+                <strong>③ 수익화 연결 흔적</strong> — 단순 일기가 아니라 애드포스트·쿠팡 파트너스·숙소 제휴 링크가 붙은 리뷰 글로 발행합니다.
+              </li>
+              <li>
+                <strong>④ 주유·숙박은 숫자로</strong> — 주유는 출장 경로(km) + 영수증, 숙박은 본인 몫만 <strong>안분</strong>. 일반 승용차 주유는 부가세 공제 대상이 아닙니다.
+              </li>
+              <li>
+                <strong>⑤ 거래마다 증빙 미리 묶기</strong> — 장부 거래에 <strong>증빙 URL·취재 메모·업무 비율(%)</strong>을 붙여 두면 1~2년 뒤에도 바로 뽑을 수 있어요.
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-[14.5px] text-slate-700">
+          <span className="font-extrabold text-emerald-800">{year}년 장부 소명 현황</span>
+          <span>안분 적용 <strong className="text-slate-900">{summary.apportionedCount}건</strong></span>
+          <span>·</span>
+          <span>증빙 URL <strong className="text-slate-900">{summary.evidenceUrlCount}건</strong></span>
+          <span>·</span>
+          <span>취재 메모 <strong className="text-slate-900">{summary.evidenceMemoCount}건</strong></span>
+          <span className="text-[13.5px] text-slate-500">(거래내역 탭의 ‘소명 리포트’에서 인쇄·CSV로 출력)</span>
+        </div>
+
+        <p className="mt-3 text-[13.5px] leading-relaxed text-slate-500">
+          ※ 가족 동반 여행에서는 가족 몫 식비·추가 인원 숙박비를 빼고 <strong>본인 취재 몫</strong>만 잡습니다. 주된 목적이 가사(가족 여행)라면 금액이 같아도 부인될 수 있고 가산세 위험이 있으니,
+          블로그 수익이 취재비를 웃돌기 전에는 AI·서버·도메인 같은 100% 인정 경비 중심으로 넣는 편이 안전합니다.
+        </p>
       </Section>
 
       {/* 원희 님 맞춤 체크 */}
